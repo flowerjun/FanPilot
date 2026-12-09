@@ -184,16 +184,18 @@ final class SensorScanner {
         keys = out
     }
 
-    func read() -> [SensorReading] {
+    /// `groups`: only these sensor groups (nil = all).
+    func read(groups: Set<SensorGroup>? = nil) -> [SensorReading] {
         var out: [SensorReading] = []
-        out.reserveCapacity(keys.count + 4)
         if let smc {
-            for k in keys {
+            for k in keys where groups?.contains(k.group) ?? true {
                 guard let v = try? smc.read(k.key).double, v.isFinite, k.kind.plausible(v) else { continue }
                 out.append(SensorReading(id: k.key, kind: k.kind, group: k.group, name: k.name, value: v))
             }
         }
-        out += hid.read()
+        if groups.map({ $0.contains(.storage) || $0.contains(.battery) }) ?? true {
+            out += hid.read().filter { groups?.contains($0.group) ?? true }
+        }
         return out
     }
 }

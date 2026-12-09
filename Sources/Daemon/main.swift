@@ -186,6 +186,7 @@ func writeStatus(_ s: DaemonStatus) {
 /// About 1 % CPU while running; stopped 10 s after the app stops asking.
 final class PowerMetrics {
     private var process: Process?
+    private var output: FileHandle?
     private var buffer = Data()
     private let lock = NSLock()
     private var latest: (time: Date, power: PowerBreakdown)?
@@ -194,19 +195,30 @@ final class PowerMetrics {
 
     func start() {
         guard !running, FileManager.default.isExecutableFile(atPath: "/usr/bin/powermetrics") else { return }
+        output?.readabilityHandler = nil   // a previous run that exited on its own
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/powermetrics")
         p.arguments = ["--samplers", "cpu_power,gpu_power,ane_power", "-i", "2000", "-f", "plist"]
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
-        out.fileHandleForReading.readabilityHandler = { [weak self] h in self?.consume(h.availableData) }
+        // At end of file (powermetrics exited) the handler is called again and again with empty
+        // data until it is removed: left in place it spins a core at 100 % (0.2.1–0.2.5).
+        out.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let data = h.availableData
+            if data.isEmpty { h.readabilityHandler = nil; return }
+            self?.consume(data)
+        }
         buffer = Data()
-        guard (try? p.run()) != nil else { return }
+        guard (try? p.run()) != nil else { out.fileHandleForReading.readabilityHandler = nil; return }
         process = p
+        output = out.fileHandleForReading
     }
 
     func stop() {
+        output?.readabilityHandler = nil
+        try? output?.close()
+        output = nil
         process?.terminate()
         process = nil
         lock.lock(); latest = nil; lock.unlock()
@@ -221,7 +233,6 @@ final class PowerMetrics {
 
     /// powermetrics separates plist documents with a NUL byte.
     private func consume(_ data: Data) {
-        guard !data.isEmpty else { return }
         buffer.append(data)
         while let nul = buffer.firstIndex(of: 0) {
             let doc = buffer[buffer.startIndex..<nul]

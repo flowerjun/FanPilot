@@ -15,6 +15,21 @@ enum MonitorSection: String, CaseIterable {
         case .sensors: return tr("센서", "Sensors")
         }
     }
+
+    /// Sensor groups this page shows; nil = every sensor. Reading all ~400 SMC keys takes
+    /// ~60 ms, so a page reads only what it draws (the CPU page: ~60 keys, Power: none).
+    var sensorGroups: Set<SensorGroup>? {
+        switch self {
+        case .overview, .power: return []
+        case .cpu: return [.cpu]
+        case .gpu: return [.gpu]
+        case .storage: return [.storage]
+        case .sensors: return nil
+        }
+    }
+
+    /// Pages that show chip watts (and so keep powermetrics running in the fan service).
+    var showsPower: Bool { self == .cpu || self == .gpu || self == .power }
 }
 
 /// One CPU core cluster, from sysctl: perflevel 0 is the fastest kind of core.
@@ -105,7 +120,12 @@ struct DeepSample {
 @MainActor
 final class DeepMonitor: ObservableObject {
     @Published var section: MonitorSection = UserDefaults.standard.string(forKey: "monitorSection").flatMap(MonitorSection.init) ?? .overview {
-        didSet { UserDefaults.standard.set(section.rawValue, forKey: "monitorSection"); updateRunning() }
+        didSet {
+            UserDefaults.standard.set(section.rawValue, forKey: "monitorSection")
+            ticks = 0
+            updateRunning()
+            if timer != nil { tick() }   // fill the new page now, not on the next 2 s tick
+        }
     }
     @Published private(set) var sensors: [SensorReading] = []
     @Published private(set) var power = PowerReadings()
@@ -122,6 +142,7 @@ final class DeepMonitor: ObservableObject {
     private let queue = DispatchQueue(label: "com.flowerjun.fanpilot.deepmonitor", qos: .utility)
     nonisolated(unsafe) private var engine: Engine?   // created and used only on `queue`
     private var busy = false
+    private var ticks = 0
 
     func appeared() { visible = true; updateRunning() }
     func disappeared() { visible = false; updateRunning() }
@@ -142,11 +163,16 @@ final class DeepMonitor: ObservableObject {
     private func tick() {
         guard !busy else { return }   // a slow sample (first SMC scan) never queues up
         busy = true
-        let wantProcesses = section == .cpu
+        let page = section
+        // `ps` costs ~2.6 % CPU at a 2 s cadence; its %CPU is a decaying average anyway,
+        // so every third tick (6 s) shows the same picture for a third of the cost.
+        let wantProcesses = page == .cpu && ticks % 3 == 0
+        ticks += 1
         queue.async { [weak self] in
             guard let self else { return }
             if self.engine == nil { self.engine = Engine() }
-            guard let s = self.engine?.sample(processes: wantProcesses) else { return }
+            guard let s = self.engine?.sample(groups: page.sensorGroups, power: page.showsPower,
+                                              disk: page == .storage, processes: wantProcesses) else { return }
             DispatchQueue.main.async {
                 self.busy = false
                 self.apply(s)
@@ -179,9 +205,12 @@ final class DeepMonitor: ObservableObject {
         private let meter = PowerMeter()
         private let disk = DiskIOMeter()
 
-        func sample(processes: Bool) -> Sample {
-            let sensors = scanner.read()
-            return Sample(sensors: sensors, power: power(), disk: disk.read(), processes: processes ? Self.topProcesses() : nil)
+        func sample(groups: Set<SensorGroup>?, power chip: Bool, disk wantDisk: Bool, processes: Bool) -> Sample {
+            let sensors = scanner.read(groups: groups)
+            // Whole-Mac / adapter / battery are a few cheap SMC reads; chip power (IOReport,
+            // ~5 ms, and powermetrics in the service) only where a page shows it.
+            return Sample(sensors: sensors, power: power(chip: chip), disk: wantDisk ? disk.read() : nil,
+                          processes: processes ? Self.topProcesses() : nil)
         }
 
         private func smcWatts(_ key: String) -> Double? {
@@ -196,7 +225,7 @@ final class DeepMonitor: ObservableObject {
         /// - GPU: IOReport "GPU Energy" (29.4 W under a Metal load). Intel: `PCPG`.
         /// - Package: SMC `PHPC`, which followed both loads and sits above CPU + GPU.
         /// - Whole Mac `PSTR`, adapter `PDTR`; battery from the battery gauge (see BatteryFlow).
-        private func power() -> PowerReadings {
+        private func power(chip: Bool) -> PowerReadings {
             var p = PowerReadings()
             func v(_ w: Double?, _ source: String) -> PowerReadings.Value? { w.map { .init(watts: $0, source: source) } }
             p.system = v(smcWatts("PSTR"), "SMC PSTR")
@@ -205,7 +234,7 @@ final class DeepMonitor: ObservableObject {
                 p.batteryFlow = flow
                 p.battery = v(abs(flow.watts), "AppleSmartBattery")
             }
-            let own = meter.read()
+            guard chip else { return p }
             if Sensors.isAppleSilicon {
                 p.package = v(smcWatts("PHPC"), "SMC PHPC")
                 // The fan service runs `powermetrics` while asked (root only). On M5 the CPU
@@ -214,6 +243,9 @@ final class DeepMonitor: ObservableObject {
                 Self.requestPower()
                 let root = Self.daemonPower()
                 let rootCPU = root?.cpu.flatMap { $0 > 0.001 ? $0 : nil }
+                // The app's own IOReport read (~5 ms) is only the fallback: skip it while the
+                // service delivers. (Its next read after a gap just returns nil once.)
+                let own = rootCPU == nil ? meter.read() : nil
                 if let w = rootCPU {
                     p.cpu = v(w, "powermetrics")
                     p.clusters = root?.clusters ?? [:]
