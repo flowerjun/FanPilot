@@ -49,6 +49,8 @@ final class AppModel: ObservableObject {
     let live = LiveState()
     /// GitHub release check and in-place update (one request at launch and daily).
     let updater = Updater()
+    /// Monitor sub-tabs (CPU, GPU, storage, power, sensors); samples only while one is shown.
+    let deepMonitor = DeepMonitor()
     @Published var draft: FanConfig
     @Published var saved: FanConfig
     @Published var message: String?
@@ -416,11 +418,18 @@ final class AppModel: ObservableObject {
     func apply() {
         var cfg = draft
         stampRevert(&cfg, from: saved)
-        let lo = fanMin, hi = fanMax
-        cfg.steps = cfg.steps.map { CurveStep(minTemp: $0.minTemp, rpm: min(max($0.rpm, lo), hi)) }
-        cfg.gpuSteps = cfg.gpuSteps.map { CurveStep(minTemp: $0.minTemp, rpm: min(max($0.rpm, lo), hi)) }
-        cfg.baseRPM = min(max(cfg.baseRPM, lo), hi)
-        cfg.fixedRPM = min(max(cfg.fixedRPM, lo), hi)
+        // Clamp RPMs only once the real fan range is known (`fans` arrives with the first
+        // reading); before that fanMin/fanMax are placeholders, and the daemon clamps anyway.
+        if live.readings.fans?.isEmpty == false {
+            let lo = fanMin, hi = fanMax
+            cfg.steps = cfg.steps.map { CurveStep(minTemp: $0.minTemp, rpm: min(max($0.rpm, lo), hi)) }
+            cfg.gpuSteps = cfg.gpuSteps.map { CurveStep(minTemp: $0.minTemp, rpm: min(max($0.rpm, lo), hi)) }
+            cfg.baseRPM = min(max(cfg.baseRPM, lo), hi)
+            cfg.fixedRPM = min(max(cfg.fixedRPM, lo), hi)
+        }
+        // 0 °C emergency would pin the fan at max, 200 °C would switch the safety net off.
+        cfg.emergencyTemp = min(max(cfg.emergencyTemp, FanConfig.emergencyFloor), FanConfig.emergencyLimit)
+        cfg.hysteresis = min(max(cfg.hysteresis, FanConfig.hysteresisRange.lowerBound), FanConfig.hysteresisRange.upperBound)
         do {
             try ConfigStore.save(cfg)
             draft = cfg; saved = cfg

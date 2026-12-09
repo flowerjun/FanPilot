@@ -193,8 +193,10 @@ struct HistoryCharts: View, Equatable {
                             xLabels: xl, yLabels: [(0, "0"), (50, "50"), (100, "100")]))
             if !Hardware.isFanless {
                 block(tr("팬", "Fan"), "RPM",
-                      LineChart(series: [series(\.rpm, .accentColor)], xRange: xr, yRange: fanMin...fanMax,
-                                xLabels: xl, yLabels: CurvePreview.ticks(fanMin...fanMax, count: 3).map { ($0, "\(Int($0))") }))
+                      // From 0: macOS stops Apple Silicon fans when cool, and a fanMin floor drew
+                      // those stretches at the same height as a fan turning at its minimum.
+                      LineChart(series: [series(\.rpm, .accentColor)], xRange: xr, yRange: 0...max(fanMax, 1),
+                                xLabels: xl, yLabels: CurvePreview.ticks(0...max(fanMax, 1), count: 3).map { ($0, "\(Int($0))") }))
             }
             if Hardware.hasPowerSensor {
                 let watts = series(\.power, .orange)

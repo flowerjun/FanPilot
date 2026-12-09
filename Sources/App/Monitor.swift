@@ -49,11 +49,11 @@ struct MonitorView: View {
     // MARK: Cards
 
     private func fanCard(_ i: Int, _ fan: FanReading, count: Int) -> some View {
-        let span = max(1, fan.max - fan.min)
         return MetricCard(title: count > 1 ? tr("팬 \(i + 1)", "Fan \(i + 1)") : tr("팬", "Fan"),
                           detail: fan.manual ? "FanPilot" : tr("macOS", "macOS"),
                           value: Format.rpm(fan.rpm), unit: "RPM") {
-            UsageBar(fraction: ((fan.rpm ?? fan.min) - fan.min) / span, color: .accentColor)
+            // 0…max, not min…max: a fan at its minimum still shows a bar, a stopped one shows none.
+            UsageBar(fraction: (fan.rpm ?? 0) / max(1, fan.max), color: .accentColor)
             HStack {
                 Text(tr("최소 ", "Min ") + Format.rpm(fan.min))
                 Spacer()
@@ -150,7 +150,13 @@ struct MonitorView: View {
                 GridRow { Text("GPU").font(.caption.bold()); Text(temp(s.gpuPeak)); Text(temp(s.gpuAvg)); Text(Format.percent(s.gpuUsagePeak)) }
                 if !Hardware.isFanless { GridRow {
                     Text(tr("팬", "Fan")).font(.caption.bold())
-                    Text(Format.rpm(s.rpmPeak)); Text(Format.rpm(s.rpmAvg)); Text("RPM").foregroundStyle(.secondary)
+                    Text(Format.rpm(s.rpmPeak)); Text(Format.rpm(s.rpmAvg))
+                    // A low average with a high peak means the fan sat stopped part of the time.
+                    if let stopped = s.rpmStoppedShare, stopped >= 0.01 {
+                        Text(tr("RPM · 정지 \(Int((stopped * 100).rounded()))%", "RPM · stopped \(Int((stopped * 100).rounded()))%")).foregroundStyle(.secondary)
+                    } else {
+                        Text("RPM").foregroundStyle(.secondary)
+                    }
                 } }
                 if Hardware.hasPowerSensor { GridRow {
                     Text(tr("전력", "Power")).font(.caption.bold())
@@ -214,6 +220,8 @@ struct HistoryStats {
     let count: Int
     let minutes: Int
     let cpuPeak, cpuAvg, gpuPeak, gpuAvg, rpmPeak, rpmAvg, powerPeak, powerAvg, cpuUsagePeak, gpuUsagePeak: Double?
+    /// Share of samples with the fan stopped (macOS lets Apple Silicon fans stop when cool).
+    let rpmStoppedShare: Double?
 
     init(_ h: [HistorySample]) {
         func peak(_ k: KeyPath<HistorySample, Double?>) -> Double? { h.compactMap { $0[keyPath: k] }.max() }
@@ -226,6 +234,8 @@ struct HistoryStats {
         cpuPeak = peak(\.cpu); cpuAvg = avg(\.cpu)
         gpuPeak = peak(\.gpu); gpuAvg = avg(\.gpu)
         rpmPeak = peak(\.rpm); rpmAvg = avg(\.rpm)
+        let rpms = h.compactMap(\.rpm)
+        rpmStoppedShare = rpms.isEmpty ? nil : Double(rpms.filter { $0 < 100 }.count) / Double(rpms.count)
         powerPeak = peak(\.power); powerAvg = avg(\.power)
         cpuUsagePeak = peak(\.cpuUsage); gpuUsagePeak = peak(\.gpuUsage)
     }

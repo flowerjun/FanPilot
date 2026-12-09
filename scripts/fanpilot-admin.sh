@@ -20,6 +20,10 @@ install)
     SRC="$APP/Contents/Resources/fanpilotd"
     [[ -x $SRC ]] || { echo "앱 안에 fanpilotd가 없습니다: $SRC"; exit 1; }
     launchctl bootout system/$LABEL 2>/dev/null || true
+    # This script and the daemon it installs run as root, so the app that carries them must not
+    # stay writable by the user: otherwise any process running as the user could swap them and
+    # wait for the next password prompt. (Replacing it later then needs an admin password.)
+    if [[ $APP == /Applications/*.app ]]; then chown -R root:wheel "$APP" && chmod -R go-w "$APP"; fi
     install -d -o root -g wheel -m 755 /usr/local/libexec
     install -o root -g wheel -m 755 "$SRC" $DAEMON
     # Config lives where the (non-root) app can write it.
@@ -64,7 +68,7 @@ update)
     rm -rf "$TMP"
     ditto "$APP" "$TMP"
     xattr -cr "$TMP"
-    chown -R "$USER_NAME":staff "$TMP"
+    chown -R root:wheel "$TMP" && chmod -R go-w "$TMP"   # see install
     rm -rf "$DEST"
     mv "$TMP" "$DEST"
     if [[ -f $PLIST ]]; then

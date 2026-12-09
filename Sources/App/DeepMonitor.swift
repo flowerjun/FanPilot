@@ -1,0 +1,262 @@
+import Combine
+import Foundation
+
+/// Monitor sub-tabs. Overview is the original Monitor page; the rest drill into one part.
+enum MonitorSection: String, CaseIterable {
+    case overview, cpu, gpu, storage, power, sensors
+
+    var title: String {
+        switch self {
+        case .overview: return tr("개요", "Overview")
+        case .cpu: return "CPU"
+        case .gpu: return "GPU"
+        case .storage: return tr("저장장치", "Storage")
+        case .power: return tr("전력", "Power")
+        case .sensors: return tr("센서", "Sensors")
+        }
+    }
+}
+
+/// One CPU core cluster, from sysctl: perflevel 0 is the fastest kind of core.
+struct CoreCluster: Identifiable {
+    let level: Int
+    let name: String        // "Super", "Performance", "Efficiency" as macOS reports it
+    let cores: Int
+    var id: Int { level }
+
+    var title: String {
+        switch name {
+        case "Super": return tr("슈퍼 코어", "Super cores")
+        case "Performance": return tr("성능 코어", "Performance cores")
+        case "Efficiency": return tr("효율 코어", "Efficiency cores")
+        default: return name.isEmpty ? tr("코어", "Cores") : name
+        }
+    }
+
+    static let all: [CoreCluster] = {
+        func int(_ key: String) -> Int {
+            var v: Int32 = 0; var size = MemoryLayout<Int32>.size
+            return sysctlbyname(key, &v, &size, nil, 0) == 0 ? Int(v) : 0
+        }
+        func string(_ key: String) -> String {
+            var size = 0
+            guard sysctlbyname(key, nil, &size, nil, 0) == 0, size > 0 else { return "" }
+            var buf = [CChar](repeating: 0, count: size)
+            return sysctlbyname(key, &buf, &size, nil, 0) == 0 ? String(cString: buf) : ""
+        }
+        let levels = max(1, int("hw.nperflevels"))
+        let out = (0..<levels).map { CoreCluster(level: $0, name: string("hw.perflevel\($0).name"), cores: int("hw.perflevel\($0).physicalcpu")) }
+            .filter { $0.cores > 0 }
+        return out.isEmpty ? [CoreCluster(level: 0, name: "", cores: int("hw.physicalcpu"))] : out
+    }()
+
+    /// Which cluster an Apple Silicon CPU temperature key belongs to: Tp* is perflevel 0;
+    /// Te* (M1–M4) and Tm* (M5) are perflevel 1. Intel has a single cluster.
+    static func level(ofTemperatureKey key: String) -> Int {
+        guard Sensors.isAppleSilicon else { return 0 }
+        return key.hasPrefix("Tp") ? 0 : 1
+    }
+
+    /// CPU numbers belonging to each cluster. macOS numbers the slower cluster first
+    /// (perflevel 1, then 0), the same order host_processor_info reports per-core load in.
+    static func coreIndices(level: Int) -> Range<Int> {
+        let ordered = all.sorted { $0.level > $1.level }
+        var start = 0
+        for c in ordered {
+            if c.level == level { return start..<(start + c.cores) }
+            start += c.cores
+        }
+        return 0..<0
+    }
+}
+
+/// Power per part, each value with where it came from.
+struct PowerReadings: Equatable {
+    struct Value: Equatable { let watts: Double; let source: String }
+    var system: Value?      // whole Mac
+    var adapter: Value?     // drawn from the power adapter
+    var battery: Value?     // into / out of the battery
+    var package: Value?     // the chip package (CPU + GPU + rest of the SoC)
+    var cpu: Value?
+    var gpu: Value?
+    var ane: Value?
+    var dram: Value?
+    var clusters: [Int: Double] = [:]
+}
+
+struct ProcessUsage: Identifiable, Equatable {
+    let pid: Int32
+    let name: String
+    /// Percent of one core, like Activity Monitor (a process using 3 cores fully shows 300%).
+    let cpu: Double
+    var id: Int32 { pid }
+}
+
+struct DeepSample {
+    let time: Date
+    let cpuW, gpuW, systemW, packageW: Double?
+    let readBps, writeBps: Double?
+    let ssdTemp: Double?
+}
+
+/// Everything the detail sub-tabs show. Sampling runs on a background queue every 2 s, and
+/// only while a detail sub-tab is on screen; the overview and menu bar never pay for it.
+@MainActor
+final class DeepMonitor: ObservableObject {
+    @Published var section: MonitorSection = UserDefaults.standard.string(forKey: "monitorSection").flatMap(MonitorSection.init) ?? .overview {
+        didSet { UserDefaults.standard.set(section.rawValue, forKey: "monitorSection"); updateRunning() }
+    }
+    @Published private(set) var sensors: [SensorReading] = []
+    @Published private(set) var power = PowerReadings()
+    @Published private(set) var diskIO: (read: Double, write: Double)?
+    @Published private(set) var processes: [ProcessUsage] = []
+    @Published private(set) var history: [DeepSample] = []
+    /// Sensor list UI state.
+    @Published var sensorKind = SensorKind.temperature
+    @Published var expanded: Set<SensorGroup> = []
+    static let historyLimit = 150   // 5 minutes
+
+    private var visible = false
+    private var timer: Timer?
+    private let queue = DispatchQueue(label: "com.flowerjun.fanpilot.deepmonitor", qos: .utility)
+    nonisolated(unsafe) private var engine: Engine?   // created and used only on `queue`
+    private var busy = false
+
+    func appeared() { visible = true; updateRunning() }
+    func disappeared() { visible = false; updateRunning() }
+
+    private func updateRunning() {
+        let run = visible && section != .overview
+        if run, timer == nil {
+            tick()
+            let t = Timer(timeInterval: 2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+            t.tolerance = 0.5
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+        } else if !run {
+            timer?.invalidate(); timer = nil
+        }
+    }
+
+    private func tick() {
+        guard !busy else { return }   // a slow sample (first SMC scan) never queues up
+        busy = true
+        let wantProcesses = section == .cpu
+        queue.async { [weak self] in
+            guard let self else { return }
+            if self.engine == nil { self.engine = Engine() }
+            guard let s = self.engine?.sample(processes: wantProcesses) else { return }
+            DispatchQueue.main.async {
+                self.busy = false
+                self.apply(s)
+            }
+        }
+    }
+
+    private func apply(_ s: Engine.Sample) {
+        if s.sensors != sensors { sensors = s.sensors }
+        if s.power != power { power = s.power }
+        diskIO = s.disk
+        if let p = s.processes, p != processes { processes = p }
+        let ssd = s.sensors.filter { $0.group == .storage && $0.kind == .temperature }.map(\.value).max()
+        if history.count >= Self.historyLimit { history.removeFirst() }
+        history.append(DeepSample(time: Date(), cpuW: s.power.cpu?.watts, gpuW: s.power.gpu?.watts, systemW: s.power.system?.watts,
+                                  packageW: s.power.package?.watts, readBps: s.disk?.read, writeBps: s.disk?.write, ssdTemp: ssd))
+    }
+
+    /// Background half: owns the SMC, IOReport and disk counters.
+    private final class Engine {
+        struct Sample {
+            let sensors: [SensorReading]
+            let power: PowerReadings
+            let disk: (read: Double, write: Double)?
+            let processes: [ProcessUsage]?
+        }
+
+        private let scanner = SensorScanner()
+        private let smc = try? SMC()
+        private let meter = PowerMeter()
+        private let disk = DiskIOMeter()
+
+        func sample(processes: Bool) -> Sample {
+            let sensors = scanner.read()
+            return Sample(sensors: sensors, power: power(), disk: disk.read(), processes: processes ? Self.topProcesses() : nil)
+        }
+
+        private func smcWatts(_ key: String) -> Double? {
+            guard let v = try? smc?.read(key).double, v.isFinite, v >= 0, v < 1000 else { return nil }
+            return v
+        }
+
+        /// Sources, checked on an M5 Pro with separate CPU-only and GPU-only loads:
+        /// - CPU: IOReport "CPU Energy" where it advances (M1–M4). On M5 it stays frozen without
+        ///   root, so the SMC `PPMC` rail is used: it rose 23 W under CPU load and not at all under
+        ///   GPU load. Intel: `PCPC` (CPU package).
+        /// - GPU: IOReport "GPU Energy" (29.4 W under a Metal load). Intel: `PCPG`.
+        /// - Package: SMC `PHPC`, which followed both loads and sits above CPU + GPU.
+        /// - Whole Mac `PSTR`, adapter `PDTR`, battery `PPBR`.
+        private func power() -> PowerReadings {
+            var p = PowerReadings()
+            func v(_ w: Double?, _ source: String) -> PowerReadings.Value? { w.map { .init(watts: $0, source: source) } }
+            p.system = v(smcWatts("PSTR"), "SMC PSTR")
+            p.adapter = v(smcWatts("PDTR"), "SMC PDTR")
+            p.battery = v(smcWatts("PPBR"), "SMC PPBR")
+            let own = meter.read()
+            if Sensors.isAppleSilicon {
+                p.package = v(smcWatts("PHPC"), "SMC PHPC")
+                // The fan service reads the counters as root, where M5 lets them all advance:
+                // those match `powermetrics`. Without it (not installed, or an older version)
+                // fall back to what the app can read itself.
+                let root = Self.daemonPower()
+                let rootCPU = root?.cpu.flatMap { $0 > 0.001 ? $0 : nil }
+                if let w = rootCPU {
+                    p.cpu = v(w, "IOReport (root)")
+                    p.clusters = root?.clusters ?? [:]
+                } else if let w = own?.cpu, w > 0.001 {
+                    p.cpu = v(w, "IOReport")
+                    p.clusters = own?.clusters ?? [:]
+                } else {
+                    p.cpu = v(smcWatts("PPMC"), "SMC PPMC")
+                }
+                let io = rootCPU != nil ? root : own
+                let label = rootCPU != nil ? "IOReport (root)" : "IOReport"
+                p.gpu = v(io?.gpu ?? own?.gpu, label)
+                if let w = io?.ane, w > 0.001 || rootCPU != nil { p.ane = v(w, label) }
+                if let w = io?.dram, w > 0.001 { p.dram = v(w, label) }
+            } else {
+                p.cpu = v(smcWatts("PCPC"), "SMC PCPC")
+                p.gpu = v(smcWatts("PCPG"), "SMC PCPG")
+            }
+            return p
+        }
+
+        /// The fan service's latest power reading, if it's recent (it writes every 2 s).
+        static func daemonPower() -> PowerBreakdown? {
+            let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+            guard let data = try? Data(contentsOf: Paths.status),
+                  let status = try? decoder.decode(DaemonStatus.self, from: data),
+                  Date().timeIntervalSince(status.updated) < 6 else { return nil }
+            return status.power
+        }
+
+        /// Top processes by CPU. An app can't read other users' (root) processes, so this
+        /// asks `ps`, which is setuid root and sees all of them. ~0.1 s, only on the CPU tab.
+        static func topProcesses(limit: Int = 15) -> [ProcessUsage] {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/ps")
+            p.arguments = ["-axco", "pid=,%cpu=,comm="]   // -c: command name only, not the path
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            p.standardError = FileHandle.nullDevice
+            guard (try? p.run()) != nil else { return [] }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            let rows: [ProcessUsage] = String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { line in
+                let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+                guard parts.count == 3, let pid = Int32(parts[0]), let cpu = Double(parts[1]) else { return nil }
+                return ProcessUsage(pid: pid, name: String(parts[2]), cpu: cpu)
+            }
+            return Array(rows.filter { $0.cpu > 0 }.sorted { $0.cpu > $1.cpu }.prefix(limit))
+        }
+    }
+}

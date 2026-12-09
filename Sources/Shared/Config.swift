@@ -18,7 +18,9 @@ public struct CurveStep: Codable, Hashable {
 }
 
 public struct FanConfig: Codable, Equatable {
-    public var mode: FanMode = .curve
+    /// System by default: installing the service alone (no settings saved yet) must not take
+    /// the fan away from macOS.
+    public var mode: FanMode = .system
     /// Which temperature the menu bar shows (and colors by). Fan control uses both curves.
     public var source: TempSource = .cpuAverage
     /// CPU curve. (Kept as `steps` so configs from before the GPU curve still load.)
@@ -62,6 +64,11 @@ public struct FanConfig: Codable, Equatable {
         revertAt = try c.decodeIfPresent(Date.self, forKey: .revertAt)
     }
 
+    /// Highest emergency temperature the daemon accepts; Apple Silicon throttles around here.
+    public static let emergencyLimit = 110.0
+    public static let emergencyFloor = 60.0
+    public static let hysteresisRange = 0.0...20.0
+
     /// How far below the first step the smooth curve starts ramping up from the base RPM.
     public static let smoothRamp = 10.0
 
@@ -100,6 +107,8 @@ public struct DaemonStatus: Codable, Equatable {
     public var restoredToAuto: Bool?
     /// Everything the daemon just read, so the app doesn't have to poll the SMC itself.
     public var readings: Readings?
+    /// Chip power from IOReport, read as root (the app can't: M5 freezes those counters for it).
+    public var power: PowerBreakdown? = nil
 }
 
 public enum Paths {

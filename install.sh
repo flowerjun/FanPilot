@@ -8,5 +8,5 @@ USER_NAME=${SUDO_USER:-$(stat -f %Su /dev/console)}
 pkill -x FanPilot 2>/dev/null || true
 rm -rf /Applications/FanPilot.app
 cp -R build/FanPilot.app /Applications/
-chown -R "$USER_NAME":admin /Applications/FanPilot.app
+chown -R root:wheel /Applications/FanPilot.app   # same as fanpilot-admin.sh install
 /Applications/FanPilot.app/Contents/Resources/fanpilot-admin.sh install /Applications/FanPilot.app "$USER_NAME"

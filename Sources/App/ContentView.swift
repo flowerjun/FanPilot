@@ -64,7 +64,8 @@ struct ContentView: View {
             case .cooling: coolingTab
             case .appearance: appearanceTab
             case .general: generalTab
-            case .history: MonitorView(live: model.live, config: model.saved, unit: model.tempUnit, language: model.language)
+            case .history:
+                MonitorRoot(live: model.live, monitor: model.deepMonitor, config: model.saved, unit: model.tempUnit, language: model.language)
             }
             Divider()
             footer

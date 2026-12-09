@@ -49,6 +49,11 @@
 - 칩 이름과 코어 구성(성능·효율 코어, GPU 코어), 팬별 RPM과 최소·최대값
 - 코어별 막대가 있는 CPU 사용률, GPU 사용률, 메모리(앱·고정·압축), 시동 디스크 남은 용량
 - 최근 10분 그래프: 온도, **온도 변화율(°/분)**, 사용률, 팬 RPM. 최고·평균값과 함께 "온도가 꽤 올라갔습니다. 성능 프리셋이 더 잘 식힙니다"처럼 상황에 맞는 안내를 보여줍니다.
+- **세부 탭**(개요, CPU, GPU, 저장장치, 전력, 센서): 그 Mac이 알려 주는 센서로 화면을 구성합니다. 팬 없는 MacBook Air, 팬 하나인 Mac mini, Intel Mac도 각자 가진 항목만 보여 줍니다.
+  - **CPU:** 팬 곡선이 쓰는 평균 온도, 가장 뜨거운 센서, 사용률, 실시간 CPU 전력(W)을 보여 줍니다. 코어 종류별로(M5는 슈퍼·성능 코어, M1~M4는 성능·효율 코어) 평균·최고 온도, 코어별 사용률, 센서별 온도를 뜨거운 순으로 보여 주고, **CPU를 많이 쓰는 프로세스**를 사용률(%) 순으로 보여 줍니다(100% = 코어 1개, root 프로세스 포함).
+  - **GPU:** 온도, 사용률, 전력. **저장장치:** SSD 온도, 읽기·쓰기 속도(MB/s), 용량
+  - **전력:** Mac 전체, 어댑터 입력, 배터리, 칩 패키지, CPU(코어 종류별), GPU, 뉴럴 엔진, DRAM을 값의 출처와 함께 보여 줍니다. 칩 전력은 팬 제어 서비스가 root 권한으로 `sudo powermetrics`와 같은 카운터에서 읽으며, 오차는 0.1 W 이내입니다.
+  - **센서:** 온도·전력·전압·전류 센서 전체를 부품별로 묶어 보여 줍니다.
 
 **메뉴 막대**
 - 팬 아이콘이 실제 RPM에 맞춰 돌아갑니다. 회전은 끌 수 있습니다.
@@ -138,7 +143,7 @@ FanPilot은 실행하고 조금 뒤, 그리고 하루에 한 번 GitHub에서 �
   - *자동 모드로 되돌리기*로 커스텀·고정 모드에 시간 제한을 둘 수 있습니다.
 - **모양:** 테마, 메뉴 막대 표시 항목과 표시 온도, 회전 애니메이션, 모드별 아이콘 색(색상 선택 또는 hex), 온도별 글자 색
 - **일반:** 로그인 시 자동 실행, 언어, 온도 단위, 고온 알림, 앱 삭제
-- **모니터:** 칩, 팬, CPU·GPU·메모리·디스크, 최근 10분 요약과 안내, 그래프
+- **모니터:** 칩, 팬, CPU·GPU·메모리·디스크, 최근 10분 요약과 안내, 그래프. CPU·GPU·저장장치·전력·전체 센서 세부 탭
 
 ### 프리셋 값
 
@@ -216,12 +221,15 @@ cd FanPilot
 
 ```
 Sources/
-  Shared/  SMC.swift (IOKit SMC 클라이언트), Sensors.swift, Config.swift   ← 앱과 서비스가 같이 씀
+  Shared/  SMC.swift (IOKit SMC 클라이언트), Sensors.swift, Config.swift,
+           Power.swift (IOReport 칩 전력)                             ← 앱과 서비스가 같이 씀
   Daemon/  main.swift  (감독·제어 프로세스, 곡선, 히스테리시스, 안전장치)
   App/     FanPilotApp.swift (모델), ContentView.swift (탭), Monitor.swift,
            Charts.swift, Components.swift (공통 UI), Presets.swift,
            StatusBarController.swift, LiveState.swift, SystemInfo.swift,
-           DaemonInstaller.swift, Updater.swift, Localization.swift
+           DaemonInstaller.swift, Updater.swift, Localization.swift,
+           MonitorDetail.swift, DeepMonitor.swift (세부 탭),
+           SensorCatalog.swift, SensorList.swift, DiskIO.swift
 scripts/   fanpilot-admin.sh  (root 권한 설치·업데이트·삭제, 앱 안에 함께 들어감)
            get.sh             (터미널 한 줄 설치·업데이트)
 tools/     make_icon.swift

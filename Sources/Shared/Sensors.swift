@@ -79,18 +79,34 @@ public final class Sensors {
 
     public init(smc: SMC) {
         self.smc = smc
-        let temps = smc.allKeys().filter { $0.hasPrefix("T") && ["flt ", "sp78"].contains((try? smc.read($0).type) ?? "") }
+        let temps = smc.allKeys().filter { $0.hasPrefix("T") && ["flt ", "sp78"].contains((try? smc.typeName($0)) ?? "") }
         func pick(_ primary: [String], _ fallback: [String]) -> [String] {
             let keys = temps.filter { k in primary.contains { k.hasPrefix($0) } }
             return keys.isEmpty ? temps.filter { k in fallback.contains { k.hasPrefix($0) } } : keys
         }
-        cpuKeys = pick(["Tp", "Te"], ["TC"])
+        cpuKeys = pick(Self.cpuPrefixes(temps), ["TC"])
         gpuKeys = pick(["Tg"], ["TG"])
         fanKeys = FanKeys(smc: smc)
         fanLimits = (0..<fanKeys.count).map { i in
             ((try? smc.read("F\(i)Mn").double) ?? 1000, (try? smc.read("F\(i)Mx").double) ?? 4900)
         }
     }
+
+    /// M1–M4 split the CPU into Tp* (performance) and Te* (efficiency). M5 has no Te*: its two
+    /// core clusters are Tp* and Tm*, and both follow CPU load (measured on an M5 Pro).
+    /// Intel gets nothing here and falls back to TC*: there Tp* is the power supply and Tm* memory,
+    /// so the key names alone can't tell the two apart; the CPU architecture can.
+    public static func cpuPrefixes(_ temps: [String], appleSilicon: Bool = Sensors.isAppleSilicon) -> [String] {
+        guard appleSilicon else { return [] }
+        return temps.contains { $0.hasPrefix("Te") } ? ["Tp", "Te"] : ["Tp", "Tm"]
+    }
+
+    /// True on Apple Silicon, also for an x86_64 process under Rosetta.
+    public static let isAppleSilicon: Bool = {
+        var v: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        return sysctlbyname("hw.optional.arm64", &v, &size, nil, 0) == 0 && v == 1
+    }()
 
     private func average(_ keys: [String]) -> Double? {
         // Unpopulated sensors report 0; ignore anything outside a plausible range.

@@ -136,7 +136,7 @@ struct DualCurve {
         for sensor in TempSource.allCases where config.uses(sensor) {
             guard let temp = r.temperature(for: sensor) else { continue }
             var controller = controllers[sensor] ?? CurveController()
-            let rpm = controller.rpm(for: temp, steps: config.steps(for: sensor), base: config.baseRPM, hysteresis: config.hysteresis, smooth: config.smooth)
+            let rpm = controller.rpm(for: temp, steps: config.steps(for: sensor), base: config.baseRPM, hysteresis: max(0, config.hysteresis), smooth: config.smooth)
             controllers[sensor] = controller
             if best == nil || rpm > best!.rpm { best = (rpm, sensor) }
         }
@@ -164,6 +164,12 @@ var curves = DualCurve()
 var configCache = ConfigCache()
 var lastConfig: FanConfig?
 var manualActive = false
+/// The first tick also clears manual mode left behind by an earlier daemon that couldn't clean
+/// up. After that, fans someone else put in manual mode (another fan tool) are left alone.
+var firstTick = true
+/// True while this daemon may hold any fan: it set manual mode, or wrote `Ftst` even if the
+/// mode writes that followed failed (macOS releasing the fans), which still needs undoing.
+func holdingFans(_ r: Readings) -> Bool { manualActive || unlockedAt != nil || (firstTick && r.manual) }
 
 let encoder: JSONEncoder = { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e }()
 
@@ -172,12 +178,17 @@ func writeStatus(_ s: DaemonStatus) {
     try? encoder.encode(s).write(to: Paths.status, options: .atomic)
 }
 
+/// Same counters `powermetrics` reads; the app shows them because it can't read them itself.
+let powerMeter: PowerMeter? = Sensors.isAppleSilicon ? PowerMeter() : nil
+
 func tick() {
+    defer { firstTick = false }
     let r = sensors.read()
+    let power = powerMeter?.read()
     guard let loaded = configCache.current() else {
         // Unreadable config: never guess, give control back to the firmware.
-        if manualActive || r.manual { setSystemMode(); manualActive = false }
-        writeStatus(DaemonStatus(updated: Date(), mode: .system, temperature: nil, targetRPM: nil, driver: nil, emergency: false, error: "config_parse", restoredToAuto: nil, readings: r))
+        if holdingFans(r) { setSystemMode(); manualActive = false }
+        writeStatus(DaemonStatus(updated: Date(), mode: .system, temperature: nil, targetRPM: nil, driver: nil, emergency: false, error: "config_parse", restoredToAuto: nil, readings: r, power: power))
         return
     }
     if loaded != lastConfig { curves = DualCurve(); lastConfig = loaded }
@@ -202,7 +213,8 @@ func tick() {
     }
 
     let hottest = [r.cpuAverage, r.gpuAverage].compactMap { $0 }.max() ?? 0
-    let emergency = config.mode != .system && hottest >= config.emergencyTemp
+    // Never later than 110 °C, whatever config.json says.
+    let emergency = config.mode != .system && hottest >= min(config.emergencyTemp, FanConfig.emergencyLimit)
     if emergency { target = r.fanMax }
 
     if let t = target {
@@ -216,16 +228,17 @@ func tick() {
             }
             catch { problem = "fan_write:\(error)"; setSystemMode(); manualActive = false; target = nil }
         }
-    } else if manualActive || r.manual {
+    } else if holdingFans(r) {   // (1) also covers an Ftst write whose mode writes never landed
         setSystemMode(); manualActive = false
     }
 
-    writeStatus(DaemonStatus(updated: Date(), mode: config.mode, temperature: temp, targetRPM: target, driver: driver, emergency: emergency, error: problem, restoredToAuto: restored ? true : nil, readings: r))
+    writeStatus(DaemonStatus(updated: Date(), mode: config.mode, temperature: temp, targetRPM: target, driver: driver, emergency: emergency, error: problem, restoredToAuto: restored ? true : nil, readings: r, power: power))
 }
 
 // MARK: - Processes
 
 var keepAlive: [AnyObject] = []   // dispatch sources must outlive the setup functions
+var childWatch: DispatchSourceProcess?   // the running controller's exit watch
 
 /// SIGTERM/SIGINT/SIGHUP (shutdown, uninstall, launchctl stop) run `handler` and exit.
 func onTerminationSignal(_ handler: @escaping (Int32) -> Void) {
@@ -306,7 +319,7 @@ func runSupervisor() -> Never {
             exited(status)
         }
         watch.resume()
-        keepAlive.append(watch)
+        childWatch = watch   // replaces the previous controller's (cancelled) watch
         // It may have died before the watch was armed.
         var status: Int32 = 0
         if waitpid(pid, &status, WNOHANG) == pid { watch.cancel(); exited(status) }

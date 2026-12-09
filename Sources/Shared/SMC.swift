@@ -114,6 +114,9 @@ public final class SMC {
 
     public func exists(_ key: String) -> Bool { (try? info(key)) != nil }
 
+    /// The key's data type (e.g. `flt `), from the cached key info: no value read.
+    public func typeName(_ key: String) throws -> String { Self.string(try info(key).dataType) }
+
     public func keyCount() throws -> Int { Int(try read("#KEY").double ?? 0) }
 
     public func key(at index: Int) throws -> String {

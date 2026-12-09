@@ -48,6 +48,11 @@ One-click presets or your own CPU & GPU fan curves, a live system monitor, and o
 - Chip and core counts (performance / efficiency, GPU cores), per-fan RPM with min/max.
 - CPU load with a bar per core, GPU load, memory (app / wired / compressed), startup disk free space.
 - Last-10-minute charts: temperature, **rate of change (°/min)**, load and fan RPM, with peak/average figures and plain-language advice ("running warm, Performance cools better", "temperatures are low, Quiet would cut the noise").
+- **Detail tabs** (Overview, CPU, GPU, Storage, Power, Sensors), built from whatever this Mac exposes, so a fanless MacBook Air, a one-fan Mac mini and an Intel Mac each show their own:
+  - **CPU:** the average that drives the fan curve, the hottest sensor, load, live CPU watts; per core cluster (e.g. Super / Performance on M5, Performance / Efficiency on M1–M4) the average and peak temperature, each core's load and every sensor, hottest first; the **top processes by CPU %** (100 % = one core, root processes included).
+  - **GPU** temperature, load and watts; **Storage:** SSD temperature, read/write MB/s, capacity.
+  - **Power:** whole Mac, adapter input, battery, chip package, CPU (per cluster), GPU, Neural Engine, DRAM, each labeled with where it comes from. Chip figures are read by the fan service as root from the same counters as `sudo powermetrics` and match it within 0.1 W.
+  - **Sensors:** every temperature, power, voltage and current sensor, grouped by part.
 
 **Menu bar**
 - The fan icon spins in proportion to the real RPM (can be turned off).
@@ -137,7 +142,7 @@ An **outline** fan means macOS is in control (Auto); a **filled** fan means FanP
   - *Back to Auto after* sets a timer for Custom/Constant.
 - **Appearance:** theme, what the menu bar shows, which temperature it shows, spin animation, icon color per mode (picker or hex), temperature-based text color.
 - **General:** open at login, language, temperature unit, high-temperature alert, Delete App.
-- **Monitor:** chip, fans, CPU/GPU/memory/disk, last-10-minute summary, advice and charts.
+- **Monitor:** chip, fans, CPU/GPU/memory/disk, last-10-minute summary, advice and charts; detail tabs for CPU, GPU, storage, power and all sensors.
 
 ### Presets
 
@@ -215,12 +220,15 @@ Copy the app to `/Applications` and open it; it offers to install or update the 
 
 ```
 Sources/
-  Shared/  SMC.swift (IOKit SMC client), Sensors.swift, Config.swift      ← app and daemon
+  Shared/  SMC.swift (IOKit SMC client), Sensors.swift, Config.swift,
+           Power.swift (IOReport chip power)                           ← app and daemon
   Daemon/  main.swift  (supervisor + controller, curves, hysteresis, safety)
   App/     FanPilotApp.swift (model), ContentView.swift (tabs), Monitor.swift,
            Charts.swift, Components.swift (shared UI), Presets.swift,
            StatusBarController.swift, LiveState.swift, SystemInfo.swift,
-           DaemonInstaller.swift, Updater.swift, Localization.swift
+           DaemonInstaller.swift, Updater.swift, Localization.swift,
+           MonitorDetail.swift, DeepMonitor.swift (detail tabs),
+           SensorCatalog.swift, SensorList.swift, DiskIO.swift
 scripts/   fanpilot-admin.sh  (root install/update/uninstall, bundled into the app)
            get.sh             (one-line install / update from Terminal)
 tools/     make_icon.swift
