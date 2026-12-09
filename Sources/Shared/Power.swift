@@ -16,8 +16,9 @@ public struct PowerBreakdown: Codable, Equatable {
 /// cumulative, so watts = Δenergy / Δtime between two samples. (IOReportCreateSamplesDelta
 /// returns 0 for the CPU channels on M5, so the difference is taken here.)
 ///
-/// Without root, M5 leaves the CPU, ANE and DRAM counters frozen (GPU still advances); as root
-/// (the fan service) they all advance, which is exactly what `powermetrics` reads.
+/// On M5 the CPU, ANE and DRAM counters stay frozen, even for root, except while `powermetrics`
+/// samples (GPU always advances). The fan service therefore asks powermetrics itself; this
+/// meter covers M1–M4 and the GPU.
 ///
 /// IOReport is private; it's loaded with dlopen so a Mac without it (or without the group,
 /// e.g. Intel) simply reports nil instead of failing to launch.

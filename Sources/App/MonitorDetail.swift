@@ -330,7 +330,12 @@ struct PowerDetail: View {
             VStack(alignment: .leading, spacing: 3) {
                 row(tr("Mac 전체 소비 전력", "Whole-Mac draw"), p.system, tr("메뉴 막대에 표시되는 값", "the menu bar value"))
                 row(tr("전원 어댑터 입력", "Adapter input"), p.adapter, tr("콘센트에서 끌어오는 전력 (충전 포함)", "drawn from the wall, charging included"))
-                row(tr("배터리 충방전", "Battery"), p.battery, nil)
+                if let flow = p.batteryFlow {
+                    row(tr("배터리", "Battery"), p.battery,
+                        abs(flow.watts) < 0.05
+                            ? (flow.onAdapter ? tr("사용 안 함, 전원 어댑터로 동작 중", "Not in use, running on the adapter") : tr("사용 안 함", "Not in use"))
+                            : flow.watts > 0 ? tr("충전 중", "Charging") : tr("배터리에서 공급 중", "Supplying the Mac"))
+                }
                 Divider()
                 row(tr("칩 패키지 (SoC)", "Chip package (SoC)"), p.package, tr("CPU + GPU + 칩의 나머지", "CPU + GPU + the rest of the chip"))
                 row("CPU", p.cpu, nil)

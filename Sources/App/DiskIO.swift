@@ -30,3 +30,26 @@ final class DiskIOMeter {
         return (Double(r - last.read) / dt, Double(w - last.write) / dt)
     }
 }
+
+/// Battery flow from the battery's own gauge, the figure macOS itself uses. SMC `PPBR` has no
+/// sign and stays around 0.5 W even while macOS reports 0 mA (on adapter, charge held at 80 %),
+/// so it can't tell charging, discharging and "not in use" apart.
+struct BatteryFlow: Equatable {
+    /// Positive while charging, negative while the battery is supplying the Mac.
+    let watts: Double
+    let onAdapter: Bool
+
+    static func read() -> BatteryFlow? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        var props: Unmanaged<CFMutableDictionary>?
+        guard IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+              let d = props?.takeRetainedValue() as? [String: Any],
+              let mv = (d["Voltage"] as? NSNumber)?.doubleValue,
+              let raw = (d["InstantAmperage"] as? NSNumber) ?? (d["Amperage"] as? NSNumber) else { return nil }
+        // Older macOS reports a negative current as its unsigned 64-bit twin.
+        let ma = Double(Int64(bitPattern: raw.uint64Value))
+        return BatteryFlow(watts: ma * mv / 1_000_000, onAdapter: (d["ExternalConnected"] as? Bool) ?? false)
+    }
+}

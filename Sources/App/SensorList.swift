@@ -95,9 +95,11 @@ struct SensorGrid: View {
     }
 }
 
-/// Temperature → text tint, the same reading as the menu bar's default tiers.
-enum TempTint {
+/// Temperature → text tint, using the same tiers as the menu bar (Appearance settings).
+@MainActor enum TempTint {
+    static var steps = AppModel.loadTempColorSteps()
+
     static func color(_ c: Double) -> Color {
-        c >= 80 ? .red : c >= 70 ? .orange : c >= 50 ? .yellow : .primary
+        steps.filter { c >= $0.minTemp }.max { $0.minTemp < $1.minTemp }.map { Color(nsColor: $0.color) } ?? .primary
     }
 }

@@ -107,7 +107,7 @@ public struct DaemonStatus: Codable, Equatable {
     public var restoredToAuto: Bool?
     /// Everything the daemon just read, so the app doesn't have to poll the SMC itself.
     public var readings: Readings?
-    /// Chip power from IOReport, read as root (the app can't: M5 freezes those counters for it).
+    /// Chip power from `powermetrics`, while the app asks for it (see Paths.powerRequest).
     public var power: PowerBreakdown? = nil
 }
 
@@ -115,6 +115,8 @@ public enum Paths {
     public static let configDir = URL(fileURLWithPath: "/Users/Shared/FanPilot")
     public static let config = configDir.appendingPathComponent("config.json")
     public static let status = URL(fileURLWithPath: "/var/run/fanpilot.json")
+    /// Touched by the app while it shows chip power; the fan service runs powermetrics meanwhile.
+    public static let powerRequest = configDir.appendingPathComponent("power-request")
 }
 
 public enum ConfigStore {

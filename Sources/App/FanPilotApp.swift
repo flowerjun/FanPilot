@@ -168,7 +168,9 @@ final class AppModel: ObservableObject {
         didSet { UserDefaults.standard.set(tempColoring, forKey: "tempColoring") }
     }
     /// Text color tiers: the hottest tier whose minTemp is reached wins; below all → menu bar default.
-    @Published private(set) var tempColorSteps: [TempColorStep] = AppModel.loadTempColorSteps()
+    @Published private(set) var tempColorSteps: [TempColorStep] = AppModel.loadTempColorSteps() {
+        didSet { TempTint.steps = tempColorSteps }
+    }
     /// Text in each tier's hex field, same index as tempColorSteps.
     @Published private(set) var tempColorHex: [String] = []
 
@@ -178,9 +180,11 @@ final class AppModel: ObservableObject {
     }
 
     static let defaultTempColorSteps = [
-        TempColorStep(minTemp: 50, color: NSColor(srgbRed: 1.00, green: 0.84, blue: 0.04, alpha: 1)),   // #FFD60A yellow
-        TempColorStep(minTemp: 70, color: NSColor(srgbRed: 1.00, green: 0.62, blue: 0.04, alpha: 1)),   // #FF9F0A orange
-        TempColorStep(minTemp: 80, color: NSColor(srgbRed: 1.00, green: 0.27, blue: 0.23, alpha: 1)),   // #FF453A red
+        // Apple Silicon runs 85–100 °C under sustained load and throttles near 105 °C, so red
+        // means "close to throttling", not "working hard".
+        TempColorStep(minTemp: 70, color: NSColor(srgbRed: 1.00, green: 0.84, blue: 0.04, alpha: 1)),   // #FFD60A yellow
+        TempColorStep(minTemp: 85, color: NSColor(srgbRed: 1.00, green: 0.62, blue: 0.04, alpha: 1)),   // #FF9F0A orange
+        TempColorStep(minTemp: 95, color: NSColor(srgbRed: 1.00, green: 0.27, blue: 0.23, alpha: 1)),   // #FF453A red
     ]
 
     func titleColor(for temp: Double?) -> NSColor? {
@@ -212,7 +216,7 @@ final class AppModel: ObservableObject {
         UserDefaults.standard.removeObject(forKey: "tempColorSteps")
     }
 
-    private static func loadTempColorSteps() -> [TempColorStep] {
+    static func loadTempColorSteps() -> [TempColorStep] {
         guard let raw = UserDefaults.standard.array(forKey: "tempColorSteps") as? [[Double]] else { return defaultTempColorSteps }
         let steps = raw.compactMap { v in
             v.count == 4 ? TempColorStep(minTemp: v[0], color: NSColor(srgbRed: v[1], green: v[2], blue: v[3], alpha: 1)) : nil

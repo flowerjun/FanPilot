@@ -178,13 +178,84 @@ func writeStatus(_ s: DaemonStatus) {
     try? encoder.encode(s).write(to: Paths.status, options: .atomic)
 }
 
-/// Same counters `powermetrics` reads; the app shows them because it can't read them itself.
-let powerMeter: PowerMeter? = Sensors.isAppleSilicon ? PowerMeter() : nil
+// MARK: - Chip power
+
+/// CPU / GPU / Neural Engine watts from `powermetrics`, run only while the app asks for them
+/// (Monitor detail tabs open). Apple Silicon's CPU energy counters only advance while
+/// powermetrics samples, even for root, so reading IOReport directly gives 0 W on M5.
+/// About 1 % CPU while running; stopped 10 s after the app stops asking.
+final class PowerMetrics {
+    private var process: Process?
+    private var buffer = Data()
+    private let lock = NSLock()
+    private var latest: (time: Date, power: PowerBreakdown)?
+
+    var running: Bool { process?.isRunning == true }
+
+    func start() {
+        guard !running, FileManager.default.isExecutableFile(atPath: "/usr/bin/powermetrics") else { return }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/powermetrics")
+        p.arguments = ["--samplers", "cpu_power,gpu_power,ane_power", "-i", "2000", "-f", "plist"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        out.fileHandleForReading.readabilityHandler = { [weak self] h in self?.consume(h.availableData) }
+        buffer = Data()
+        guard (try? p.run()) != nil else { return }
+        process = p
+    }
+
+    func stop() {
+        process?.terminate()
+        process = nil
+        lock.lock(); latest = nil; lock.unlock()
+    }
+
+    /// Latest sample, if it's recent.
+    var power: PowerBreakdown? {
+        lock.lock(); defer { lock.unlock() }
+        guard let l = latest, Date().timeIntervalSince(l.time) < 6 else { return nil }
+        return l.power
+    }
+
+    /// powermetrics separates plist documents with a NUL byte.
+    private func consume(_ data: Data) {
+        guard !data.isEmpty else { return }
+        buffer.append(data)
+        while let nul = buffer.firstIndex(of: 0) {
+            let doc = buffer[buffer.startIndex..<nul]
+            buffer = Data(buffer[buffer.index(after: nul)...])
+            guard let plist = try? PropertyListSerialization.propertyList(from: Data(doc), format: nil) as? [String: Any],
+                  let cpu = plist["processor"] as? [String: Any] else { continue }
+            func watts(_ key: String) -> Double? {
+                (cpu[key] as? NSNumber).map { $0.doubleValue / 1000 }.flatMap { $0 >= 0 && $0 < 500 ? $0 : nil }
+            }
+            var p = PowerBreakdown()
+            p.cpu = watts("cpu_power")
+            p.gpu = watts("gpu_power")
+            p.ane = watts("ane_power")
+            lock.lock(); latest = (Date(), p); lock.unlock()
+        }
+        if buffer.count > 4_000_000 { buffer = Data() }   // never grow without bound on garbage
+    }
+}
+
+let powerMetrics: PowerMetrics? = Sensors.isAppleSilicon ? PowerMetrics() : nil
+
+/// The app touches this file while it shows chip power.
+func powerWanted() -> Bool {
+    guard let m = (try? FileManager.default.attributesOfItem(atPath: Paths.powerRequest.path))?[.modificationDate] as? Date else { return false }
+    return Date().timeIntervalSince(m) < 10
+}
 
 func tick() {
     defer { firstTick = false }
     let r = sensors.read()
-    let power = powerMeter?.read()
+    if let pm = powerMetrics {
+        if powerWanted() { pm.start() } else if pm.running { pm.stop() }
+    }
+    let power = powerMetrics?.power
     guard let loaded = configCache.current() else {
         // Unreadable config: never guess, give control back to the firmware.
         if holdingFans(r) { setSystemMode(); manualActive = false }
@@ -260,12 +331,12 @@ func describe(_ status: Int32) -> String {
 func runWorker() -> Never {
     let parent = getppid()
     let parentWatch = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .main)
-    parentWatch.setEventHandler { setSystemMode(); log("supervisor gone, fan returned to system"); exit(0) }
+    parentWatch.setEventHandler { setSystemMode(); powerMetrics?.stop(); log("supervisor gone, fan returned to system"); exit(0) }
     parentWatch.resume()
     keepAlive.append(parentWatch)
     if parent == 1 || getppid() != parent { setSystemMode(); exit(0) }   // orphaned before the watch was armed
 
-    onTerminationSignal { sig in setSystemMode(); log("controller got signal \(sig), fan returned to system") }
+    onTerminationSignal { sig in setSystemMode(); powerMetrics?.stop(); log("controller got signal \(sig), fan returned to system") }
 
     sensors = Sensors(smc: smc)
     let timer = DispatchSource.makeTimerSource(queue: .main)

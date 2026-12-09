@@ -75,7 +75,8 @@ struct PowerReadings: Equatable {
     struct Value: Equatable { let watts: Double; let source: String }
     var system: Value?      // whole Mac
     var adapter: Value?     // drawn from the power adapter
-    var battery: Value?     // into / out of the battery
+    var battery: Value?     // into / out of the battery (absolute)
+    var batteryFlow: BatteryFlow?
     var package: Value?     // the chip package (CPU + GPU + rest of the SoC)
     var cpu: Value?
     var gpu: Value?
@@ -194,23 +195,27 @@ final class DeepMonitor: ObservableObject {
         ///   GPU load. Intel: `PCPC` (CPU package).
         /// - GPU: IOReport "GPU Energy" (29.4 W under a Metal load). Intel: `PCPG`.
         /// - Package: SMC `PHPC`, which followed both loads and sits above CPU + GPU.
-        /// - Whole Mac `PSTR`, adapter `PDTR`, battery `PPBR`.
+        /// - Whole Mac `PSTR`, adapter `PDTR`; battery from the battery gauge (see BatteryFlow).
         private func power() -> PowerReadings {
             var p = PowerReadings()
             func v(_ w: Double?, _ source: String) -> PowerReadings.Value? { w.map { .init(watts: $0, source: source) } }
             p.system = v(smcWatts("PSTR"), "SMC PSTR")
             p.adapter = v(smcWatts("PDTR"), "SMC PDTR")
-            p.battery = v(smcWatts("PPBR"), "SMC PPBR")
+            if let flow = BatteryFlow.read() {
+                p.batteryFlow = flow
+                p.battery = v(abs(flow.watts), "AppleSmartBattery")
+            }
             let own = meter.read()
             if Sensors.isAppleSilicon {
                 p.package = v(smcWatts("PHPC"), "SMC PHPC")
-                // The fan service reads the counters as root, where M5 lets them all advance:
-                // those match `powermetrics`. Without it (not installed, or an older version)
-                // fall back to what the app can read itself.
+                // The fan service runs `powermetrics` while asked (root only). On M5 the CPU
+                // energy counters only advance while it samples, so without the service (not
+                // installed, or 0.2.0 and older) fall back to what the app can read itself.
+                Self.requestPower()
                 let root = Self.daemonPower()
                 let rootCPU = root?.cpu.flatMap { $0 > 0.001 ? $0 : nil }
                 if let w = rootCPU {
-                    p.cpu = v(w, "IOReport (root)")
+                    p.cpu = v(w, "powermetrics")
                     p.clusters = root?.clusters ?? [:]
                 } else if let w = own?.cpu, w > 0.001 {
                     p.cpu = v(w, "IOReport")
@@ -219,7 +224,7 @@ final class DeepMonitor: ObservableObject {
                     p.cpu = v(smcWatts("PPMC"), "SMC PPMC")
                 }
                 let io = rootCPU != nil ? root : own
-                let label = rootCPU != nil ? "IOReport (root)" : "IOReport"
+                let label = rootCPU != nil ? "powermetrics" : "IOReport"
                 p.gpu = v(io?.gpu ?? own?.gpu, label)
                 if let w = io?.ane, w > 0.001 || rootCPU != nil { p.ane = v(w, label) }
                 if let w = io?.dram, w > 0.001 { p.dram = v(w, label) }
@@ -228,6 +233,18 @@ final class DeepMonitor: ObservableObject {
                 p.gpu = v(smcWatts("PCPG"), "SMC PCPG")
             }
             return p
+        }
+
+        /// Asks the fan service to keep powermetrics running (it stops 10 s after the last touch).
+        static func requestPower() {
+            let fm = FileManager.default
+            let path = Paths.powerRequest.path
+            if fm.fileExists(atPath: path) {
+                try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: path)
+            } else {
+                try? fm.createDirectory(at: Paths.configDir, withIntermediateDirectories: true)
+                fm.createFile(atPath: path, contents: nil)
+            }
         }
 
         /// The fan service's latest power reading, if it's recent (it writes every 2 s).

@@ -51,14 +51,14 @@ One-click presets or your own CPU & GPU fan curves, a live system monitor, and o
 - **Detail tabs** (Overview, CPU, GPU, Storage, Power, Sensors), built from whatever this Mac exposes, so a fanless MacBook Air, a one-fan Mac mini and an Intel Mac each show their own:
   - **CPU:** the average that drives the fan curve, the hottest sensor, load, live CPU watts; per core cluster (e.g. Super / Performance on M5, Performance / Efficiency on M1–M4) the average and peak temperature, each core's load and every sensor, hottest first; the **top processes by CPU %** (100 % = one core, root processes included).
   - **GPU** temperature, load and watts; **Storage:** SSD temperature, read/write MB/s, capacity.
-  - **Power:** whole Mac, adapter input, battery, chip package, CPU (per cluster), GPU, Neural Engine, DRAM, each labeled with where it comes from. Chip figures are read by the fan service as root from the same counters as `sudo powermetrics` and match it within 0.1 W.
+  - **Power:** whole Mac, adapter input, battery (charging, supplying, or not in use on the adapter), chip package, CPU, GPU, Neural Engine, DRAM, each labeled with where it comes from. CPU, GPU and Neural Engine watts come from `powermetrics`, which the fan service runs (as root) only while these tabs are open, about 1 % CPU.
   - **Sensors:** every temperature, power, voltage and current sensor, grouped by part.
 
 **Menu bar**
 - The fan icon spins in proportion to the real RPM (can be turned off).
 - Show any combination of icon, temperature and RPM. Fixed-width digits, so it never jiggles.
 - **Left-click** cycles Auto → Custom → Constant. **Right-click** opens the settings.
-- Icon color per mode and temperature-based text color (yellow ≥ 50 °C, orange ≥ 70 °C, red ≥ 80 °C by default).
+- Icon color per mode and temperature-based text color (yellow ≥ 70 °C, orange ≥ 85 °C, red ≥ 95 °C by default).
 
 **General**
 - High-temperature notification (opt-in, once per hot spell).

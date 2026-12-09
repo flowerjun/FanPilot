@@ -89,7 +89,7 @@ enum SensorCatalog {
         "PDTR": (.input, { tr("전원 어댑터 입력", "Adapter input") }),
         "VD0R": (.input, { tr("전원 어댑터 입력", "Adapter input") }),
         "ID0R": (.input, { tr("전원 어댑터 입력", "Adapter input") }),
-        "PPBR": (.battery, { tr("배터리 충방전", "Battery charge/discharge") }),
+        "PPBR": (.battery, { tr("배터리 레일 전력", "Battery rail power") }),
         "IPBR": (.battery, { tr("배터리 충방전", "Battery charge/discharge") }),
         "VP0R": (.battery, { tr("배터리 전압", "Battery voltage") }),
         "TB0T": (.battery, { tr("배터리 1", "Battery 1") }),
