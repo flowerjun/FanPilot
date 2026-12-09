@@ -172,9 +172,9 @@ struct CPUDetail: View {
                 }
             }
             if !sensors.isEmpty {
-                Text(tr("센서별 온도 (뜨거운 순, \(sensors.count)개)", "Per-sensor temperature (hottest first, \(sensors.count))"))
+                Text(tr("센서별 온도 (\(sensors.count)개)", "Per-sensor temperature (\(sensors.count))"))
                     .font(.caption2).foregroundStyle(.secondary)
-                SensorGrid(items: sensors.sorted { $0.value > $1.value }, unit: unit)
+                SensorGrid(items: sensors.sorted { $0.id < $1.id }, unit: unit)
             }
         }
         .card()
@@ -243,8 +243,8 @@ struct GPUDetail: View {
                       series: [.init(points: TimeChart.points(monitor.history, time: \.time, value: \.gpuW), color: .orange)], span: 5)
             if !gpuSensors.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(tr("센서별 온도 (뜨거운 순, \(gpuSensors.count)개)", "Per-sensor temperature (hottest first, \(gpuSensors.count))")).font(.caption.bold())
-                    SensorGrid(items: gpuSensors.sorted { $0.value > $1.value }, unit: unit)
+                    Text(tr("센서별 온도 (\(gpuSensors.count)개)", "Per-sensor temperature (\(gpuSensors.count))")).font(.caption.bold())
+                    SensorGrid(items: gpuSensors.sorted { $0.id < $1.id }, unit: unit)
                 }
                 .card()
             }
