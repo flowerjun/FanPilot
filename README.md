@@ -58,7 +58,7 @@ One-click presets or your own CPU & GPU fan curves, a live system monitor, and o
 - The fan icon spins in proportion to the real RPM (can be turned off).
 - Show any combination of icon, temperature and RPM. Fixed-width digits, so it never jiggles.
 - **Left-click** cycles Auto → Custom → Constant. **Right-click** opens the settings.
-- Icon color per mode and temperature-based text color (yellow ≥ 70 °C, orange ≥ 85 °C, red ≥ 95 °C by default).
+- Icon color per mode and temperature-based text color (by default: blue ≥ 50 °C, green ≥ 60 °C, yellow ≥ 70 °C, orange ≥ 85 °C, red ≥ 95 °C).
 
 **General**
 - High-temperature notification (opt-in, once per hot spell).

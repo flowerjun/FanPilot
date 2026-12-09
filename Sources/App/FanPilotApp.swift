@@ -181,7 +181,9 @@ final class AppModel: ObservableObject {
 
     static let defaultTempColorSteps = [
         // Apple Silicon runs 85–100 °C under sustained load and throttles near 105 °C, so red
-        // means "close to throttling", not "working hard".
+        // means "close to throttling", not "working hard". Below 50 °C: the menu bar's own color.
+        TempColorStep(minTemp: 50, color: NSColor(srgbRed: 0.39, green: 0.82, blue: 1.00, alpha: 1)),   // #64D2FF blue
+        TempColorStep(minTemp: 60, color: NSColor(srgbRed: 0.19, green: 0.82, blue: 0.35, alpha: 1)),   // #30D158 green
         TempColorStep(minTemp: 70, color: NSColor(srgbRed: 1.00, green: 0.84, blue: 0.04, alpha: 1)),   // #FFD60A yellow
         TempColorStep(minTemp: 85, color: NSColor(srgbRed: 1.00, green: 0.62, blue: 0.04, alpha: 1)),   // #FF9F0A orange
         TempColorStep(minTemp: 95, color: NSColor(srgbRed: 1.00, green: 0.27, blue: 0.23, alpha: 1)),   // #FF453A red
@@ -221,7 +223,8 @@ final class AppModel: ObservableObject {
         let steps = raw.compactMap { v in
             v.count == 4 ? TempColorStep(minTemp: v[0], color: NSColor(srgbRed: v[1], green: v[2], blue: v[3], alpha: 1)) : nil
         }
-        return steps.count == defaultTempColorSteps.count ? steps : defaultTempColorSteps
+        // Any saved count is kept: 0.2.1 and older stored three tiers, now there are five.
+        return steps.isEmpty ? defaultTempColorSteps : steps
     }
 
     private func storeTempColorSteps() {
