@@ -48,9 +48,11 @@ One-click presets or your own CPU & GPU fan curves, a live system monitor, and o
 - Chip and core counts (performance / efficiency, GPU cores), per-fan RPM with min/max.
 - CPU load with a bar per core, GPU load, memory (app / wired / compressed), startup disk free space.
 - Last-10-minute charts: temperature, **rate of change (°/min)**, load and fan RPM, with peak/average figures and plain-language advice ("running warm, Performance cools better", "temperatures are low, Quiet would cut the noise").
-- **Detail tabs** (Overview, CPU, GPU, Storage, Power, Sensors), built from whatever this Mac exposes, so a fanless MacBook Air, a one-fan Mac mini and an Intel Mac each show their own:
+- **Detail tabs** (Home, CPU, GPU, RAM, Disk, Power, Sensors), built from whatever this Mac exposes, so a fanless MacBook Air, a one-fan Mac mini and an Intel Mac each show their own:
   - **CPU:** the average that drives the fan curve, the hottest sensor, load, live CPU watts; per core cluster (e.g. Super / Performance on M5, Performance / Efficiency on M1–M4) the average and peak temperature, each core's load and every sensor, in a fixed order; the **top processes by CPU %** (100 % = one core, root processes included).
-  - **GPU** temperature, load and watts; **Storage:** SSD temperature, read/write MB/s, capacity.
+  - **GPU** temperature, load and watts.
+  - **RAM:** used and percent, memory pressure (normal, warning, critical), swap, the breakdown (app memory, wired, compressed, cached, free), a usage chart and the **top processes by memory**. Process figures match Activity Monitor's "Memory" (physical footprint); only system processes the app can't read show resident memory instead. Apple Silicon keeps RAM inside the chip package and publishes no memory temperature sensor, so none is shown (Intel Macs list theirs under Sensors → Memory).
+  - **Disk:** SSD temperature, read/write MB/s, capacity.
   - **Power:** whole Mac, adapter input, battery (charging, supplying, or not in use on the adapter), chip package, CPU, GPU, Neural Engine, DRAM, each labeled with where it comes from. CPU, GPU and Neural Engine watts come from `powermetrics`, which the fan service runs (as root) only while these tabs are open, about 1 % CPU.
   - **Sensors:** every temperature, power, voltage and current sensor, grouped by part.
 
@@ -144,7 +146,7 @@ An **outline** fan means macOS is in control (Auto); a **filled** fan means FanP
   - *Back to Auto after* sets a timer for Custom/Constant.
 - **Appearance:** theme, what the menu bar shows, which temperature it shows, spin animation, icon color per mode (picker or hex), temperature-based text color.
 - **General:** open at login, language, temperature unit, high-temperature alert, Delete App.
-- **Monitor:** chip, fans, CPU/GPU/memory/disk, last-10-minute summary, advice and charts; detail tabs for CPU, GPU, storage, power and all sensors.
+- **Monitor:** chip, fans, CPU/GPU/memory/disk, last-10-minute summary, advice and charts; detail tabs for CPU, GPU, RAM, disk, power and all sensors.
 
 ### Presets
 

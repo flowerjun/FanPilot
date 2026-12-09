@@ -20,6 +20,7 @@ struct MonitorRoot: View {
             case .overview: MonitorView(live: live, config: config, unit: unit, language: language)
             case .cpu: CPUDetail(live: live, monitor: monitor, unit: unit)
             case .gpu: GPUDetail(live: live, monitor: monitor, unit: unit)
+            case .memory: MemoryDetailView(monitor: monitor)
             case .storage: StorageDetail(live: live, monitor: monitor, unit: unit)
             case .power: PowerDetail(monitor: monitor)
             case .sensors: SensorList(monitor: monitor, unit: unit)
@@ -202,7 +203,7 @@ struct CPUDetail: View {
             ForEach(top) { p in
                 HStack(spacing: 6) {
                     Text(p.name).lineLimit(1).truncationMode(.tail)
-                    Text("\(p.pid)").foregroundStyle(.tertiary)
+                    Text(verbatim: "\(p.pid)").foregroundStyle(.tertiary)
                     Spacer(minLength: 4)
                     UsageBar(fraction: p.cpu / peak, color: UsageBar.loadColor(min(p.cpu, 100)), height: 4).frame(width: 60)
                     Text(String(format: "%.1f%%", p.cpu)).monospacedDigit().frame(width: 48, alignment: .trailing)
@@ -310,6 +311,127 @@ struct StorageDetail: View {
             Text(tr("처리량은 연결된 모든 디스크(외장 포함)의 합계입니다.", "Throughput is the total over all disks, external ones included."))
                 .font(.caption2).foregroundStyle(.secondary)
         }
+    }
+}
+
+// MARK: - Memory
+
+struct MemoryDetailView: View {
+    @ObservedObject var monitor: DeepMonitor
+
+    private static func size(_ bytes: Double) -> String {
+        bytes < 1_000 * 1_048_576 ? String(format: "%.0f MB", bytes / 1_048_576) : Format.gigabytes(bytes)
+    }
+
+    private static func pressure(_ level: Int) -> (String, Color) {
+        switch level {
+        case 4: return (tr("위험", "Critical"), .red)
+        case 2: return (tr("경고", "Warning"), .yellow)
+        case 1: return (tr("정상", "Normal"), .green)
+        default: return ("--", .secondary)
+        }
+    }
+
+    var body: some View {
+        let m = monitor.memory
+        let u = m?.usage
+        let total = u?.total ?? MemoryUsage.physical
+        let p = Self.pressure(m?.pressure ?? 0)
+        VStack(alignment: .leading, spacing: 10) {
+            StatRow(items: [
+                (tr("사용 중", "Used"), u.map { Self.size($0.used) } ?? "--", .primary),
+                (tr("사용률", "Usage"), u.map { "\(Int(($0.used / max(total, 1) * 100).rounded()))%" } ?? "--", .primary),
+                (tr("압력", "Pressure"), p.0, p.1),
+                (tr("스왑", "Swap"), m.map { Self.size($0.swapUsed) } ?? "--", .primary),
+            ])
+            if let u {
+                breakdown(u)
+            }
+            let h = monitor.history
+            let gb = 1_073_741_824.0
+            Legend(items: [(tr("사용 중", "Used"), .accentColor), (tr("압축", "Compressed"), .orange)])
+            TimeChart(title: tr("메모리 사용량", "Memory used"), unitLabel: "GB",
+                      series: [.init(points: TimeChart.points(h, time: \.time, value: { $0.memUsed.map { $0 / gb } }), color: .accentColor),
+                               .init(points: TimeChart.points(h, time: \.time, value: { $0.memCompressed.map { $0 / gb } }), color: .orange)],
+                      span: 5, yRange: 0...(total / gb).rounded(.up))
+            if h.contains(where: { ($0.swapUsed ?? 0) > 0 }) {
+                TimeChart(title: tr("스왑 사용량", "Swap used"), unitLabel: "GB",
+                          series: [.init(points: TimeChart.points(h, time: \.time, value: { $0.swapUsed.map { $0 / gb } }), color: .red)], span: 5)
+            }
+            processCard
+        }
+    }
+
+    private func breakdown(_ u: MemoryUsage) -> some View {
+        let free = max(0, u.total - u.used - u.cached)
+        let parts: [(String, Double, Color, String)] = [
+            (tr("앱 메모리", "App memory"), u.app, .accentColor, tr("앱이 쓰는 메모리", "Used by apps")),
+            (tr("와이어드", "Wired"), u.wired, .purple, tr("시스템이 고정해 둔 메모리", "Kept in place by the system")),
+            (tr("압축", "Compressed"), u.compressed, .orange, tr("압축해서 보관 중인 메모리", "Compressed to save space")),
+            (tr("캐시", "Cached"), u.cached, .gray, tr("필요하면 바로 비우는 파일 캐시", "File cache, freed when needed")),
+        ]
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(tr("메모리 구성", "Memory breakdown")).font(.caption.bold())
+                Spacer()
+                Text(tr("전체 ", "Total ") + Format.gigabytes(u.total)).font(.caption).foregroundStyle(.secondary)
+            }
+            GeometryReader { g in
+                HStack(spacing: 1) {
+                    ForEach(parts.indices, id: \.self) { i in
+                        Rectangle().fill(parts[i].2).frame(width: max(0, g.size.width * parts[i].1 / max(u.total, 1) - 1))
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(height: 8)
+            .background(Color.secondary.opacity(0.15))
+            .clipShape(RoundedRectangle(cornerRadius: 3))
+            ForEach(parts.indices, id: \.self) { i in
+                HStack(spacing: 6) {
+                    Circle().fill(parts[i].2).frame(width: 6, height: 6)
+                    Text(parts[i].0).font(.caption)
+                    Text(parts[i].3).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(Self.size(parts[i].1)).font(.caption.monospacedDigit())
+                }
+            }
+            HStack(spacing: 6) {
+                Circle().strokeBorder(Color.secondary, lineWidth: 1).frame(width: 6, height: 6)
+                Text(tr("여유", "Free")).font(.caption)
+                Spacer(minLength: 4)
+                Text(Self.size(free)).font(.caption.monospacedDigit())
+            }
+            Text(tr("사용 중 = 앱 메모리 + 와이어드 + 압축 (활성 상태 보기와 같은 계산)", "Used = app + wired + compressed, as in Activity Monitor"))
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .card()
+    }
+
+    private var processCard: some View {
+        let top = monitor.memoryProcesses
+        let peak = max(1, top.first?.bytes ?? 1)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(tr("메모리를 많이 쓰는 프로세스", "Top processes by memory")).font(.caption.bold())
+            if top.isEmpty {
+                Text(tr("읽는 중…", "Reading…")).font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(top) { p in
+                HStack(spacing: 6) {
+                    Text(p.name + (p.footprint ? "" : " *")).lineLimit(1).truncationMode(.tail)
+                    Text(verbatim: "\(p.pid)").foregroundStyle(.tertiary)
+                    Spacer(minLength: 4)
+                    UsageBar(fraction: p.bytes / peak, color: .accentColor, height: 4).frame(width: 60)
+                    Text(Self.size(p.bytes)).monospacedDigit().frame(width: 56, alignment: .trailing)
+                }
+                .font(.system(size: 10))
+            }
+            if top.contains(where: { !$0.footprint }) {
+                Text(tr("* 시스템 프로세스는 상주 메모리로 표시합니다.", "* System processes show resident memory."))
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .card()
     }
 }
 

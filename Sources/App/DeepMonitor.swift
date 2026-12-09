@@ -3,14 +3,15 @@ import Foundation
 
 /// Monitor sub-tabs. Overview is the original Monitor page; the rest drill into one part.
 enum MonitorSection: String, CaseIterable {
-    case overview, cpu, gpu, storage, power, sensors
+    case overview, cpu, gpu, memory, storage, power, sensors
 
     var title: String {
         switch self {
-        case .overview: return tr("개요", "Overview")
+        case .overview: return tr("개요", "Home")
         case .cpu: return "CPU"
         case .gpu: return "GPU"
-        case .storage: return tr("저장장치", "Storage")
+        case .memory: return tr("메모리", "RAM")
+        case .storage: return tr("저장장치", "Disk")
         case .power: return tr("전력", "Power")
         case .sensors: return tr("센서", "Sensors")
         }
@@ -20,7 +21,7 @@ enum MonitorSection: String, CaseIterable {
     /// ~60 ms, so a page reads only what it draws (the CPU page: ~60 keys, Power: none).
     var sensorGroups: Set<SensorGroup>? {
         switch self {
-        case .overview, .power: return []
+        case .overview, .power, .memory: return []
         case .cpu: return [.cpu]
         case .gpu: return [.gpu]
         case .storage: return [.storage]
@@ -108,11 +109,40 @@ struct ProcessUsage: Identifiable, Equatable {
     var id: Int32 { pid }
 }
 
+/// Memory page: one host_statistics64 call plus two sysctls.
+struct MemoryDetail: Equatable {
+    var usage: MemoryUsage
+    var swapUsed: Double      // bytes
+    var swapTotal: Double
+    /// kern.memorystatus_vm_pressure_level: 1 normal, 2 warning, 4 critical.
+    var pressure: Int
+
+    static func current() -> MemoryDetail? {
+        guard let u = MemoryUsage.current() else { return nil }
+        var sw = xsw_usage(); var size = MemoryLayout<xsw_usage>.size
+        let swapOK = sysctlbyname("vm.swapusage", &sw, &size, nil, 0) == 0
+        var level: Int32 = 0; size = MemoryLayout<Int32>.size
+        let p = sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 ? Int(level) : 0
+        return MemoryDetail(usage: u, swapUsed: swapOK ? Double(sw.xsu_used) : 0, swapTotal: swapOK ? Double(sw.xsu_total) : 0, pressure: p)
+    }
+}
+
+struct ProcessMemory: Identifiable, Equatable {
+    let pid: Int32
+    let name: String
+    let bytes: Double
+    /// true: the "Memory" figure Activity Monitor shows (physical footprint). false: another
+    /// user's process (root, system), which only reports resident memory to an app.
+    let footprint: Bool
+    var id: Int32 { pid }
+}
+
 struct DeepSample {
     let time: Date
     let cpuW, gpuW, systemW, packageW: Double?
     let readBps, writeBps: Double?
     let ssdTemp: Double?
+    var memUsed: Double? = nil, memCompressed: Double? = nil, swapUsed: Double? = nil   // bytes
 }
 
 /// Everything the detail sub-tabs show. Sampling runs on a background queue every 2 s, and
@@ -131,6 +161,8 @@ final class DeepMonitor: ObservableObject {
     @Published private(set) var power = PowerReadings()
     @Published private(set) var diskIO: (read: Double, write: Double)?
     @Published private(set) var processes: [ProcessUsage] = []
+    @Published private(set) var memory: MemoryDetail?
+    @Published private(set) var memoryProcesses: [ProcessMemory] = []
     @Published private(set) var history: [DeepSample] = []
     /// Sensor list UI state.
     @Published var sensorKind = SensorKind.temperature
@@ -166,13 +198,14 @@ final class DeepMonitor: ObservableObject {
         let page = section
         // `ps` costs ~2.6 % CPU at a 2 s cadence; its %CPU is a decaying average anyway,
         // so every third tick (6 s) shows the same picture for a third of the cost.
-        let wantProcesses = page == .cpu && ticks % 3 == 0
+        let wantProcesses = (page == .cpu || page == .memory) && ticks % 3 == 0
         ticks += 1
         queue.async { [weak self] in
             guard let self else { return }
             if self.engine == nil { self.engine = Engine() }
             guard let s = self.engine?.sample(groups: page.sensorGroups, power: page.showsPower,
-                                              disk: page == .storage, processes: wantProcesses) else { return }
+                                              disk: page == .storage, memory: page == .memory,
+                                              processes: wantProcesses ? (page == .memory ? .memory : .cpu) : nil) else { return }
             DispatchQueue.main.async {
                 self.busy = false
                 self.apply(s)
@@ -185,10 +218,13 @@ final class DeepMonitor: ObservableObject {
         if s.power != power { power = s.power }
         diskIO = s.disk
         if let p = s.processes, p != processes { processes = p }
+        if let p = s.memoryProcesses, p != memoryProcesses { memoryProcesses = p }
+        if s.memory != memory { memory = s.memory }
         let ssd = s.sensors.filter { $0.group == .storage && $0.kind == .temperature }.map(\.value).max()
         if history.count >= Self.historyLimit { history.removeFirst() }
         history.append(DeepSample(time: Date(), cpuW: s.power.cpu?.watts, gpuW: s.power.gpu?.watts, systemW: s.power.system?.watts,
-                                  packageW: s.power.package?.watts, readBps: s.disk?.read, writeBps: s.disk?.write, ssdTemp: ssd))
+                                  packageW: s.power.package?.watts, readBps: s.disk?.read, writeBps: s.disk?.write, ssdTemp: ssd,
+                                  memUsed: s.memory?.usage.used, memCompressed: s.memory?.usage.compressed, swapUsed: s.memory?.swapUsed))
     }
 
     /// Background half: owns the SMC, IOReport and disk counters.
@@ -198,6 +234,8 @@ final class DeepMonitor: ObservableObject {
             let power: PowerReadings
             let disk: (read: Double, write: Double)?
             let processes: [ProcessUsage]?
+            var memory: MemoryDetail? = nil
+            var memoryProcesses: [ProcessMemory]? = nil
         }
 
         private let scanner = SensorScanner()
@@ -205,12 +243,17 @@ final class DeepMonitor: ObservableObject {
         private let meter = PowerMeter()
         private let disk = DiskIOMeter()
 
-        func sample(groups: Set<SensorGroup>?, power chip: Bool, disk wantDisk: Bool, processes: Bool) -> Sample {
+        enum ProcessSort { case cpu, memory }
+
+        func sample(groups: Set<SensorGroup>?, power chip: Bool, disk wantDisk: Bool, memory: Bool, processes: ProcessSort?) -> Sample {
             let sensors = scanner.read(groups: groups)
             // Whole-Mac / adapter / battery are a few cheap SMC reads; chip power (IOReport,
             // ~5 ms, and powermetrics in the service) only where a page shows it.
-            return Sample(sensors: sensors, power: power(chip: chip), disk: wantDisk ? disk.read() : nil,
-                          processes: processes ? Self.topProcesses() : nil)
+            var s = Sample(sensors: sensors, power: power(chip: chip), disk: wantDisk ? disk.read() : nil,
+                           processes: processes == .cpu ? Self.topProcesses() : nil)
+            if memory { s.memory = MemoryDetail.current() }
+            if processes == .memory { s.memoryProcesses = Self.topMemory() }
+            return s
         }
 
         private func smcWatts(_ key: String) -> Double? {
@@ -290,6 +333,31 @@ final class DeepMonitor: ObservableObject {
 
         /// Top processes by CPU. An app can't read other users' (root) processes, so this
         /// asks `ps`, which is setuid root and sees all of them. ~0.1 s, only on the CPU tab.
+        /// Top processes by memory. One `ps` for every process (names and resident size), then
+        /// the physical footprint, Activity Monitor's "Memory", where the app may read it (its
+        /// own user's processes; ~4 ms for all of them).
+        static func topMemory(limit: Int = 15) -> [ProcessMemory] {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/ps")
+            p.arguments = ["-axco", "pid=,rss=,comm="]
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            p.standardError = FileHandle.nullDevice
+            guard (try? p.run()) != nil else { return [] }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            let rows: [ProcessMemory] = String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { line in
+                let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+                guard parts.count == 3, let pid = Int32(parts[0]), let kb = Double(parts[1]) else { return nil }
+                var ri = rusage_info_v4()
+                let ok = withUnsafeMutablePointer(to: &ri) {
+                    $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+                } == 0
+                return ProcessMemory(pid: pid, name: String(parts[2]), bytes: ok ? Double(ri.ri_phys_footprint) : kb * 1024, footprint: ok)
+            }
+            return Array(rows.filter { $0.bytes > 0 }.sorted { $0.bytes > $1.bytes }.prefix(limit))
+        }
+
         static func topProcesses(limit: Int = 15) -> [ProcessUsage] {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/ps")
