@@ -183,7 +183,7 @@ final class AppModel: ObservableObject {
         // Apple Silicon runs 85–100 °C under sustained load and throttles near 105 °C, so red
         // means "close to throttling", not "working hard". Below 50 °C: the menu bar's own color.
         TempColorStep(minTemp: 50, color: NSColor(srgbRed: 0x31 / 255.0, green: 0x82 / 255.0, blue: 0xF6 / 255.0, alpha: 1)),   // #3182F6 blue, the fan icon's Constant color
-        TempColorStep(minTemp: 60, color: NSColor(srgbRed: 0.19, green: 0.82, blue: 0.35, alpha: 1)),   // #30D158 green
+        TempColorStep(minTemp: 60, color: NSColor(srgbRed: 0x03 / 255.0, green: 0xCF / 255.0, blue: 0x5D / 255.0, alpha: 1)),   // #03CF5D green, the fan icon's Custom color
         TempColorStep(minTemp: 70, color: NSColor(srgbRed: 1.00, green: 0.84, blue: 0.04, alpha: 1)),   // #FFD60A yellow
         TempColorStep(minTemp: 85, color: NSColor(srgbRed: 1.00, green: 0.62, blue: 0.04, alpha: 1)),   // #FF9F0A orange
         TempColorStep(minTemp: 95, color: NSColor(srgbRed: 1.00, green: 0.27, blue: 0.23, alpha: 1)),   // #FF453A red
