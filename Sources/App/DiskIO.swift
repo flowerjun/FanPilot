@@ -46,6 +46,9 @@ struct BatteryFlow: Equatable {
         var props: Unmanaged<CFMutableDictionary>?
         guard IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS,
               let d = props?.takeRetainedValue() as? [String: Any],
+              // Desktops (Mac mini, Mac Studio) publish an AppleSmartBattery entry too, so the
+              // service alone doesn't mean there is a battery.
+              (d["BatteryInstalled"] as? Bool) == true,
               let mv = (d["Voltage"] as? NSNumber)?.doubleValue,
               let raw = (d["InstantAmperage"] as? NSNumber) ?? (d["Amperage"] as? NSNumber) else { return nil }
         // Older macOS reports a negative current as its unsigned 64-bit twin.
