@@ -73,7 +73,10 @@ struct ContentView: View {
         .controlSize(.small)   // compact fields/buttons; text sizes are set per view and unchanged
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .frame(width: 380)
+        // Leading, not centered: if one row is momentarily wider than the window (a value
+        // gaining a digit), a centered frame shifts the whole page sideways by half the overflow.
+        .frame(width: 380, alignment: .leading)
+        .clipped()
     }
 
     private func sectionTitle(_ title: String) -> some View {
@@ -305,6 +308,15 @@ struct ContentView: View {
                 .frame(width: 160)
             }
             .font(.callout)
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle(tr("클릭 동작 반전", "Swap clicks"), isOn: $model.swapClicks)
+                    .toggleStyle(.switch)
+                    .font(.callout)
+                Text(model.swapClicks
+                     ? tr("왼쪽 클릭: 모드 전환 · 오른쪽 클릭: 설정 열기", "Left-click: next mode · Right-click: settings")
+                     : tr("왼쪽 클릭: 설정 열기 · 오른쪽 클릭: 모드 전환", "Left-click: settings · Right-click: next mode"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Toggle(tr("회전 애니메이션", "Spin animation"), isOn: $model.spinIcon)
                 .toggleStyle(.switch)
                 .font(.callout)

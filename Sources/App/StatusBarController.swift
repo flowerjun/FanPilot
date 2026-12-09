@@ -3,7 +3,8 @@ import Combine
 import QuartzCore
 import SwiftUI
 
-/// Menu bar item. Left-click cycles AUTO → CUSTOM → CONSTANT; right-click (or ⌃-click) opens the settings popover.
+/// Menu bar item. Left-click opens the settings popover; right-click (or ⌃-click) cycles
+/// AUTO → CUSTOM → CONSTANT. "Swap clicks" in Appearance reverses the two.
 @MainActor
 final class StatusBarController: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -181,12 +182,12 @@ final class StatusBarController: NSObject {
 
     @objc private func clicked() {
         let event = NSApp.currentEvent
-        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
-            togglePopover()
-        } else if Hardware.isFanless {
-            togglePopover()   // no modes to cycle without a fan
-        } else {
+        let secondary = event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true
+        let cycles = model.swapClicks ? !secondary : secondary
+        if cycles && !Hardware.isFanless {   // no modes to cycle without a fan
             model.cycleMode()
+        } else {
+            togglePopover()
         }
     }
 
@@ -230,7 +231,9 @@ final class StatusBarController: NSObject {
                 button.title = title   // plain title = the menu bar's own text color
             }
         }
-        let toolTip = "\(AppModel.modeName(model.saved.mode)) — " + tr("클릭: 다음 모드, 우클릭: 설정", "Click: next mode, Right-click: settings")
+        let toolTip = "\(AppModel.modeName(model.saved.mode)) — " + (model.swapClicks
+            ? tr("클릭: 다음 모드, 우클릭: 설정", "Click: next mode, Right-click: settings")
+            : tr("클릭: 설정, 우클릭: 다음 모드", "Click: settings, Right-click: next mode"))
         if toolTip != shownToolTip { shownToolTip = toolTip; button.toolTip = toolTip }
         updateIcon()
         updateTint()

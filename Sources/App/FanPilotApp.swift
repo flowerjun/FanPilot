@@ -160,6 +160,10 @@ final class AppModel: ObservableObject {
         self[keyPath: item] && [showIcon, showTemp, showRPM && !Hardware.isFanless, showPower && Hardware.hasPowerSensor].filter { $0 }.count == 1
     }
     /// Spin the menu bar fan at a speed proportional to the real RPM (default on).
+    /// false: left-click opens the settings, right-click cycles the mode. true: the other way round.
+    @Published var swapClicks = UserDefaults.standard.bool(forKey: "swapClicks") {
+        didSet { UserDefaults.standard.set(swapClicks, forKey: "swapClicks") }
+    }
     @Published var spinIcon = UserDefaults.standard.object(forKey: "spinIcon") as? Bool ?? true {
         didSet { UserDefaults.standard.set(spinIcon, forKey: "spinIcon") }
     }
@@ -520,7 +524,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Menu bar left-click: AUTO → CUSTOM → CONSTANT → AUTO, using the applied settings.
+    /// Menu bar mode click (right-click by default): AUTO → CUSTOM → CONSTANT → AUTO, using the applied settings.
     func cycleMode() {
         var cfg = saved
         switch cfg.mode {

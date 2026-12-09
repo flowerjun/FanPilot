@@ -57,7 +57,7 @@ One-click presets or your own CPU & GPU fan curves, a live system monitor, and o
 **Menu bar**
 - The fan icon spins in proportion to the real RPM (can be turned off).
 - Show any combination of icon, temperature and RPM. Fixed-width digits, so it never jiggles.
-- **Left-click** cycles Auto → Custom → Constant. **Right-click** opens the settings.
+- **Left-click** opens the settings. **Right-click** cycles Auto → Custom → Constant. **Swap clicks** (Appearance) reverses them.
 - Icon color per mode and temperature-based text color (by default: blue ≥ 50 °C, green ≥ 60 °C, yellow ≥ 70 °C, orange ≥ 85 °C, red ≥ 95 °C).
 
 **General**
@@ -128,8 +128,10 @@ This works from 0.1.2 on. To get from 0.1.1 or earlier to 0.1.2, use the Termina
 
 | Action | Result |
 |---|---|
-| Left-click | Next mode: Auto → Custom → Constant → Auto |
-| Right-click (or ⌃-click) | Settings popover |
+| Left-click | Settings popover |
+| Right-click (or ⌃-click) | Next mode: Auto → Custom → Constant → Auto |
+
+**Appearance → Swap clicks** reverses the two buttons.
 | Hover | Current mode |
 
 An **outline** fan means macOS is in control (Auto); a **filled** fan means FanPilot is (Custom or Constant).
@@ -258,7 +260,7 @@ tools/     make_icon.swift
 
 **The fan ignores a GPU-heavy task** — in Cooling → Details, make sure **GPU** is checked under *Use*.
 
-**I want macOS back in charge now** — left-click the menu bar icon until it shows the outline fan, or pick **Auto**.
+**I want macOS back in charge now** — right-click the menu bar icon (left-click with Swap clicks on) until it shows the outline fan, or pick **Auto**.
 
 ## Disclaimer
 
